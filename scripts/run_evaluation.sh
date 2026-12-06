@@ -42,7 +42,7 @@ YUBI_HTTP_HOST=127.0.0.1 YUBI_HTTP_PORT="$EVAL_PORT" YUBI_REDIS_ENABLED=false \
 SERVER_PID=$!
 trap 'kill "$SERVER_PID" >/dev/null 2>&1 || true' EXIT
 
-for _ in $(seq 1 30); do
+for _ in $(seq 1 150); do
   if curl -sf "http://127.0.0.1:${EVAL_PORT}/health" >/dev/null; then
     break
   fi
