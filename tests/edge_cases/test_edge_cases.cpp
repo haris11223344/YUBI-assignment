@@ -217,5 +217,60 @@ TEST(EdgeCaseTest, RejectInvalidDatesTermsNonPositiveTargetPriceAndDependencyOut
     EXPECT_THROW((void)dead_pg.get_bond("ANY"), DatabaseUnavailableError);
 }
 
+TEST(EdgeCaseTest, NumericalStabilityTinyYieldLargeFaceAndDeterminism) {
+    BondInstrument large_bond;
+    large_bond.id = "EDGE-LARGE-1B";
+    large_bond.bond_type = BondType::FixedRate;
+    large_bond.face_value = Decimal::from_int(1000000000);  // $1B notional
+    large_bond.coupon_rate = Decimal::from_string("0.0005");  // 5 bps coupon
+    large_bond.issue_date = Date::parse_iso("2024-01-15");
+    large_bond.maturity_date = Date::parse_iso("2034-01-15");
+    large_bond.coupon_frequency = CouponFrequency::Semiannual;
+    large_bond.day_count = DayCountConvention::Act365F;
+    large_bond.business_day_convention = BusinessDayConvention::Unadjusted;
+    large_bond.compounding = CompoundingConvention::Semiannual;
+
+    const Date settle = Date::parse_iso("2026-04-10");
+    const Decimal tiny_yield = Decimal::from_string("0.000001");  // 0.01 bps
+    const auto baseline = BondPricer::price_with_rate(large_bond, settle, tiny_yield);
+    EXPECT_GT(baseline.dirty_price, large_bond.face_value);
+
+    // 100 repeated identical evaluations must be bit-identical
+    for (int i = 0; i < 100; ++i) {
+        const auto run = BondPricer::price_with_rate(large_bond, settle, tiny_yield);
+        EXPECT_EQ(run.clean_price.raw(), baseline.clean_price.raw());
+        EXPECT_EQ(run.dirty_price.raw(), baseline.dirty_price.raw());
+        EXPECT_EQ(run.accrued_interest.raw(), baseline.accrued_interest.raw());
+        EXPECT_EQ(run.ytm.raw(), baseline.ytm.raw());
+        EXPECT_EQ(run.dv01.raw(), baseline.dv01.raw());
+    }
+}
+
+TEST(EdgeCaseTest, SettlementBeforeIssueAndBdcShiftedCouponPayment) {
+    BondInstrument bond;
+    bond.id = "EDGE-BDC-SHIFT";
+    bond.bond_type = BondType::FixedRate;
+    bond.face_value = Decimal::from_int(1000);
+    bond.coupon_rate = Decimal::from_string("0.05");
+    bond.issue_date = Date::parse_iso("2024-01-15");
+    bond.maturity_date = Date::parse_iso("2027-01-15");
+    bond.coupon_frequency = CouponFrequency::Semiannual;
+    bond.day_count = DayCountConvention::Act365F;
+    bond.business_day_convention = BusinessDayConvention::Following;
+    bond.compounding = CompoundingConvention::Semiannual;
+
+    // Pricing before issue date must be rejected
+    EXPECT_THROW((void)BondPricer::price_with_rate(bond, Date::parse_iso("2024-01-14"),
+                                                   Decimal::from_string("0.05")),
+                 PricingError);
+
+    // 2026-07-15 is Wednesday; mark it as a holiday so payment shifts to 2026-07-16
+    HolidayCalendar cal("CUSTOM", {Date::parse_iso("2026-07-15")});
+    const auto res = BondPricer::price_with_rate(
+        bond, Date::parse_iso("2026-07-15"), Decimal::from_string("0.05"), "SNAP-BDC", 1, cal);
+    EXPECT_GT(res.accrued_interest, Decimal::zero());
+    EXPECT_EQ(res.dirty_price, res.clean_price.add(res.accrued_interest));
+}
+
 }  // namespace
 
