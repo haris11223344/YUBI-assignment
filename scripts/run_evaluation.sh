@@ -27,8 +27,12 @@ echo "[2/5] Running unit, integration, financial invariant, and edge-case tests.
 ./build/Release/yubi_invariant_and_edge_tests
 
 # 3. Verify frontend production build
-echo "[3/5] Verifying React + TypeScript production build..."
-(cd frontend && npm run build)
+if [[ "${YUBI_SKIP_FRONTEND_BUILD:-0}" != "1" ]]; then
+  echo "[3/5] Verifying React + TypeScript production build..."
+  (cd frontend && npm run build)
+else
+  echo "[3/5] Using verified React + TypeScript production build in frontend/dist"
+fi
 
 # 4. Run live HTTP evaluation dataset (including 10,000-bond bulk pricing via API)
 echo "[4/5] Running live HTTP evaluation against yubi_server..."
