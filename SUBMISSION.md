@@ -3,7 +3,7 @@
 - **Candidate Name**: Haris K Sumesh
 - **Institution & Roll Number**: VIT Bhopal (`23BSA10085`)
 - **GitHub Repository**: https://github.com/haris11223344/YUBI-assignment
-- **Target Commit Hash**: `See latest commit on origin/main`
+- **Target Commit Hash**: `0c7806ff3330437eb9e14b3a281e38080ded6388`
 
 ## 1. Problem Definition
 Fixed-income systems must price bonds accurately and identically on every run. Binary `double` floats drift in base-10 math (`0.1 + 0.2 != 0.3`), causing rounding errors across long coupon schedules, day-count fractions, and yield solvers. Real desks also need stale-safe market snapshots, irregular stub schedules, demand elasticity modeling under yield shifts, and fast batch pricing for thousands of bonds.
