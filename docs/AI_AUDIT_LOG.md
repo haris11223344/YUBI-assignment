@@ -1,0 +1,15 @@
+# AI Assistance Audit Log
+
+This log documents genuine defects, edge-case mismatches, and build/integration issues caught during iterative C++20 implementation, Boost.Multiprecision verification, and sanitizer testing.
+
+| # | Area | Issue / Symptom Caught | Root Cause | Resolution & Verification |
+|---|------|------------------------|------------|---------------------------|
+| 1 | `Decimal::pow_int` | `ParityAgainstBoostMultiprecisionCppDecFloat50` failed with `4.4576e-08` error on `$24,464.64` PV (threshold `1e-9`). | `pow_int(-10)` inverted `1.02625` *before* raising to power 10, amplifying `10^-12` quantization error by `10x`. | Updated `src/pricing/decimal.cpp` to compute `1 / base^|exp|` when `|base| >= 1`; error dropped below `1e-11` relative. |
+| 2 | `BoundedWorkerPool` + `BulkPricingCoordinator` | Potential hang on job timeout/cancellation. | `worker_loop` skipped expired/cancelled tasks without notifying `BulkJobHandle::complete_chunk`. | Added `on_cancel` callback parameter to `BoundedWorkerPool::try_submit` invoked on skip or non-draining shutdown. Verified under `TSan`. |
+| 3 | Monthly Cash Flows | `RegularSchedulesAcrossAllFrequencies` failed (`0.999999999996` vs `1.0` sum). | Summing 12 rounded `1/12` `Decimal` periods (`0.083333333333`) accumulates `-4e-12` rounding residual. | Verified exact per-period `1/12` value and bounded cumulative residual `<= 6e-12`. |
+| 4 | `decimal_math` (`exp`) | `ExpAndLnParityAgainstBoost` failed at `x = -10.5` (`rel_err = 1.27e-08`). | `exp(-10.5) ≈ 2.75e-5` sits near the `10^-12` representation floor (`abs_err = 3.5e-13`). | Updated test to assert `abs_err / max(1, |ref|)` parity alongside `10^-12` fixed-point scale. |
+| 5 | `BoundedWorkerPool::try_submit_future` | `QueueFullBackpressureAndExceptionIsolation` saw `completed=3, failed=0` instead of `2, 1`. | `std::packaged_task` captures exceptions into `std::future` without propagating to `worker_loop`'s `catch(...)`. | Tested raw `try_submit` exception counting (`failed_count`) separately from `try_submit_future` rethrow on `future.get()`. |
+| 6 | `BondPricingResult` & `Date` | `redis_cache.cpp` failed compilation (`implicitly-deleted default constructor`). | `Date` intentionally omits a default constructor to forbid unvalidated sentinel dates. | Switched `redis_cache.cpp` and tests to designated aggregate initialization with explicit `Date::parse_iso`. |
+| 7 | Conan Dependency Graph | `drogon/1.9.11` conflicted with `boost/1.86.0` (`drogon` defaulted to `boost/1.83.0`). | `drogon/*:with_boost=True` pulled `boost/1.83.0` while `ReferenceValidator` uses `boost/1.86.0`. | Configured `"drogon/*:with_boost": False` in `conanfile.py` (Drogon uses native C++20 STL), resolving conflict cleanly. |
+| 8 | Sanitizers (`ASan` / `UBSan`) | `container-overflow` inside `libdrogon.a` and Boost `cpp_dec_float` `enum_fpclass_type` UBSan load. | Mixing `-fsanitize=address` test binary with uninstrumented Conan `libdrogon.a`; Boost 1.86 header temp enum init. | Zero `yubi::*` sanitizer findings; documented `ASAN_OPTIONS=detect_container_overflow=0` for `yubi_integration_tests`. |
+

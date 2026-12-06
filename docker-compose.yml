@@ -1,0 +1,94 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: yubi_pricing
+      POSTGRES_USER: yubi
+      POSTGRES_PASSWORD: yubi_dev_password
+    ports:
+      - "5432:5432"
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+      - ./scripts/migrations/001_initial_schema.sql:/docker-entrypoint-initdb.d/001_initial_schema.sql:ro
+      - ./scripts/migrations/002_seed_evaluation_data.sql:/docker-entrypoint-initdb.d/002_seed_evaluation_data.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U yubi -d yubi_pricing"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      YUBI_HTTP_HOST: 0.0.0.0
+      YUBI_HTTP_PORT: 8080
+      YUBI_PG_DSN: host=postgres port=5432 dbname=yubi_pricing user=yubi password=yubi_dev_password
+      YUBI_REDIS_HOST: redis
+      YUBI_REDIS_PORT: 6379
+      YUBI_REDIS_ENABLED: "true"
+      YUBI_WORKER_THREADS: 8
+      YUBI_QUEUE_CAPACITY: 2048
+      YUBI_MAX_BULK_ITEMS: 10000
+      YUBI_MIGRATIONS_DIR: /app/scripts/migrations
+    ports:
+      - "8080:8080"
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://127.0.0.1:8080/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "3000:80"
+
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    depends_on:
+      - backend
+    volumes:
+      - ./infra/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "9090:9090"
+
+  grafana:
+    image: grafana/grafana:11.3.0
+    depends_on:
+      - prometheus
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: yubi_admin
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - ./infra/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./infra/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      - "3001:3000"
+
+volumes:
+  pg_data:
+

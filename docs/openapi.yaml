@@ -1,0 +1,242 @@
+openapi: 3.0.3
+info:
+  title: Yubi High-Precision Bond Pricing Engine API
+  version: 1.0.0
+  description: |
+    Institutional fixed-income bond pricing, deterministic cash-flow scheduling,
+    yield-curve/snapshot valuation, parallel scenario risk analytics, bulk portfolio pricing,
+    and operational telemetry API backed by 128-bit fixed-point Decimal (10^12 scale).
+servers:
+  - url: http://localhost:8080
+    description: Local API server
+paths:
+  /health:
+    get:
+      summary: Service liveness and dependency health status
+      responses:
+        "200":
+          description: Engine healthy
+        "503":
+          description: Configured PostgreSQL database unavailable
+  /metrics:
+    get:
+      summary: Prometheus text exposition metrics
+      responses:
+        "200":
+          description: Prometheus metrics payload
+          content:
+            text/plain:
+              schema:
+                type: string
+  /api/v1/dashboard:
+    get:
+      summary: Aggregate KPIs, recent pricing ledger activity, and active market snapshots
+      responses:
+        "200":
+          description: Dashboard summary JSON
+  /api/v1/bonds:
+    get:
+      summary: List registered bond instruments
+      parameters:
+        - in: query
+          name: limit
+          schema:
+            type: integer
+            default: 100
+      responses:
+        "200":
+          description: Bond list
+    post:
+      summary: Register or upsert a bond instrument and persist its cash-flow schedule
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BondInput"
+            example:
+              bond_id: UST-5Y-5PCT
+              bond_type: FixedRate
+              face_value: "1000"
+              coupon_rate: "0.05"
+              issue_date: "2024-01-15"
+              maturity_date: "2029-01-15"
+              coupon_frequency: Semiannual
+              day_count: ACT/ACT (ICMA)
+              business_day_convention: Following
+              compounding: Semiannual
+              currency: USD
+              calendar_name: WEEKENDS_ONLY
+      responses:
+        "201":
+          description: Bond registered with generated schedule
+        "400":
+          description: Validation error
+  /api/v1/bonds/{id}:
+    get:
+      summary: Retrieve bond instrument details
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Bond details
+        "404":
+          description: Bond not found
+  /api/v1/bonds/{id}/cashflows:
+    get:
+      summary: Retrieve deterministic cash-flow schedule for a bond
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Cash-flow schedule
+        "404":
+          description: Bond not found
+  /api/v1/market-data/snapshots:
+    get:
+      summary: List market-data snapshots and yield curves
+      responses:
+        "200":
+          description: Market-data snapshots
+    post:
+      summary: Create an immutable versioned market-data snapshot
+      responses:
+        "201":
+          description: Snapshot created
+        "409":
+          description: Snapshot already exists
+  /api/v1/pricing/calculate:
+    post:
+      summary: Calculate clean/dirty price, accrued interest, YTM, duration, convexity, and DV01
+      requestBody:
+        required: true
+        content:
+          application/json:
+            example:
+              bond_id: EVAL-UST-5Y-5PCT
+              pricing_date: "2026-01-15"
+              snapshot_id: EVAL-SNAP-2026-01
+              rate_or_curve_id: USD_EVAL_CURVE
+              use_curve: true
+      responses:
+        "200":
+          description: Pricing result with cache and idempotency metadata
+        "422":
+          description: Stale or missing market data or invalid terms
+        "503":
+          description: Worker queue saturated (Retry-After header set)
+  /api/v1/pricing/bulk:
+    post:
+      summary: Price a portfolio of bonds concurrently using the bounded worker pool
+      requestBody:
+        required: true
+        content:
+          application/json:
+            example:
+              pricing_date: "2026-01-15"
+              snapshot_id: EVAL-SNAP-2026-01
+              async: false
+              items:
+                - bond_id: EVAL-UST-5Y-5PCT
+                  rate_or_curve_id: USD_TREASURY_5Y
+                - bond_id: EVAL-ZCB-3Y
+                  rate_or_curve_id: USD_ZERO_3Y
+      responses:
+        "200":
+          description: Completed synchronous bulk pricing results with per-item failure isolation
+        "202":
+          description: Accepted asynchronous bulk pricing job with status_url
+        "413":
+          description: Request exceeds max_items_per_request or payload byte cap
+        "503":
+          description: Bounded queue saturated (Retry-After header set)
+  /api/v1/pricing/{id}:
+    get:
+      summary: Fetch single or bulk pricing status/results by request_id or job_id
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Pricing record or bulk job snapshot
+        "404":
+          description: Pricing record not found
+  /api/v1/pricing/scenarios:
+    post:
+      summary: Compute parallel interest-rate shift scenarios, deltas, duration, convexity, and DV01
+      responses:
+        "200":
+          description: Scenario report
+  /api/v1/analytics/elasticity:
+    post:
+      summary: Estimate demand elasticity (log-log OLS + midpoint arc segments) from observations
+      responses:
+        "200":
+          description: Elasticity report
+  /api/v1/analytics/performance:
+    get:
+      summary: Retrieve live latency percentiles (avg/P50/P95/P99), RPS, error rate, and benchmark runs
+      responses:
+        "200":
+          description: Performance analytics JSON
+components:
+  schemas:
+    BondInput:
+      type: object
+      required:
+        - face_value
+        - issue_date
+        - maturity_date
+        - day_count
+      properties:
+        bond_id:
+          type: string
+        bond_type:
+          type: string
+          enum: [FixedRate, ZeroCoupon]
+        face_value:
+          type: string
+        coupon_rate:
+          type: string
+        redemption_value:
+          type: string
+        issue_date:
+          type: string
+          format: date
+        maturity_date:
+          type: string
+          format: date
+        coupon_frequency:
+          type: string
+          enum: [Zero, Annual, Semiannual, Quarterly, Monthly]
+        day_count:
+          type: string
+          enum: [ACT/ACT (ICMA), ACT/ACT (ISDA), ACT/360, ACT/365F, 30/360]
+        business_day_convention:
+          type: string
+          enum: [Unadjusted, Following, ModifiedFollowing, Preceding, ModifiedPreceding]
+        compounding:
+          type: string
+          enum: [Annual, Semiannual, Quarterly, Monthly, Continuous, Simple]
+        end_of_month:
+          type: boolean
+        stub_convention:
+          type: string
+          enum: [ShortFront, LongFront, ShortBack, LongBack]
+        currency:
+          type: string
+        calendar_name:
+          type: string
+          enum: [WEEKENDS_ONLY, US_SAMPLE]
+

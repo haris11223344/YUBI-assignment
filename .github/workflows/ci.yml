@@ -1,0 +1,100 @@
+name: Yubi Bond Pricing Engine CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+jobs:
+  cpp-release-and-tests:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build tooling
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake ninja-build pkg-config python3-pip cppcheck
+          pip3 install --break-system-packages conan==2.35.0
+
+      - name: Run static analysis (cppcheck)
+        run: |
+          cppcheck --enable=warning,performance,portability --std=c++20 --error-exitcode=1 \
+            -I src src/
+
+      - name: Configure and build Release with Conan + Ninja
+        run: |
+          conan profile detect --force
+          conan install . --build=missing -s build_type=Release -s compiler.cppstd=20 \
+            -c tools.cmake.cmaketoolchain:generator=Ninja
+          cmake --preset conan-release
+          cmake --build build/Release -j
+
+      - name: Run unit, integration, invariant, and edge-case tests
+        run: |
+          ./build/Release/yubi_unit_tests
+          ./build/Release/yubi_integration_tests
+          ./build/Release/yubi_invariant_and_edge_tests
+
+      - name: Smoke-run Google Benchmark
+        run: |
+          ./build/Release/yubi_benchmarks --benchmark_min_time=0.05s
+
+  cpp-sanitizers:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build tooling
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake ninja-build pkg-config python3-pip
+          pip3 install --break-system-packages conan==2.35.0
+
+      - name: Build & test ASan + UBSan
+        run: |
+          conan profile detect --force
+          conan install . --build=missing -s build_type=Debug -s compiler.cppstd=20 \
+            -c tools.cmake.cmaketoolchain:generator=Ninja
+          cmake --preset conan-debug -DENABLE_SANITIZERS=ON
+          cmake --build build/Debug -j
+          ASAN_OPTIONS=detect_container_overflow=0 ./build/Debug/yubi_unit_tests
+          ASAN_OPTIONS=detect_container_overflow=0 ./build/Debug/yubi_integration_tests
+          ASAN_OPTIONS=detect_container_overflow=0 ./build/Debug/yubi_invariant_and_edge_tests
+
+      - name: Build & test TSan (concurrency & database/cache)
+        run: |
+          cmake -S . -B build/TSan -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE=build/Debug/generators/conan_toolchain.cmake \
+            -DCMAKE_BUILD_TYPE=Debug -DENABLE_TSAN=ON
+          cmake --build build/TSan -j --target yubi_unit_tests yubi_invariant_and_edge_tests
+          ./build/TSan/yubi_unit_tests --gtest_filter="ConcurrencyTest.*:DatabaseAndCacheTest.*"
+          ./build/TSan/yubi_invariant_and_edge_tests --gtest_filter="FinancialInvariantTest.Invariant9*"
+
+  frontend-build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Typecheck & build frontend
+        working-directory: frontend
+        run: |
+          npm ci || npm install
+          npm run typecheck
+          npm run build
+
+  docker-build-check:
+    runs-on: ubuntu-24.04
+    needs: [cpp-release-and-tests, frontend-build]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build backend & frontend Docker images
+        run: |
+          docker build -t yubi-pricing-backend:ci .
+          docker build -t yubi-pricing-frontend:ci ./frontend
+
